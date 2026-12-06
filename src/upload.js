@@ -1,171 +1,174 @@
-const fs = require('fs');
-const crypto = require('crypto');
-const path = require('path');
-const axios = require('axios');
-const Event = require('./event');
+import {createReadStream} from 'node:fs';
+import {stat} from 'node:fs/promises';
+import {randomBytes} from 'node:crypto';
+import path from 'node:path';
+import Event from './event.js';
 
-class Upload {
+const RESOURCE_EXISTS_MESSAGE = '<s:message>The resource you tried to create already exists</s:message>';
+
+export default class Upload {
   #uploadUrl;
   #filesUrl;
-  #auth;
-  
+  #defaultHeaders;
+
   constructor(url, userspace, username, password) {
-    this.#uploadUrl = `${url.replace(/\/+$/, '')}/uploads/${userspace}`;
-    this.#filesUrl = `${url.replace(/\/+$/, '')}/files/${userspace}`;
-    this.#auth = {
-      username: username,
-      password: password
+    const baseUrl = url.replace(/\/+$/, '');
+
+    this.#uploadUrl = `${baseUrl}/uploads/${userspace}`;
+    this.#filesUrl = `${baseUrl}/files/${userspace}`;
+    this.#defaultHeaders = {
+      Authorization: `Basic ${Buffer.from(`${username}:${password}`).toString('base64')}`,
     };
   }
-  
-  #createDir(remotePath) {
-    return axios.request({
-      method: 'mkcol',
-      url: remotePath,
-      auth: this.#auth
-    });
-  }
-  
-  #createDirsRecursively(remotePath) {
-    return new Promise((async (resolve, reject) => {
-      // Remove root path from list of dirs to check
-      const dirs = remotePath.split('/').filter(path => !!path);
-      
-      if (!dirs.length) {
-        return resolve();
-      }
-      
-      let currentPath = '';
-      
-      for (let dir of dirs) {
-        currentPath += `/${dir}`;
-        
-        try {
-          await this.#createDir(`${this.#filesUrl}${currentPath}`);
-        } catch (e) {
-          if (!e?.response?.data || !e.response.data.includes('<s:message>The resource you tried to create already exists</s:message>')) {
-            return reject(e);
-          }
-        }
-      }
-      
-      resolve();
-    }));
-  }
-  
-  async #deleteChunks(chunkPath) {
+
+  async #request(url, method, {headers = {}, body} = {}) {
+    let response;
+
     try {
-      await axios.request({
-        method: 'delete',
-        url: chunkPath,
-        auth: this.#auth
+      response = await fetch(url, {
+        method,
+        headers: {...this.#defaultHeaders, ...headers},
+        body,
       });
-    } catch (e) {
-      // Ignore delete errors
+    } catch {
+      return {ok: false, status: null, body: null};
     }
+
+    if (response.ok) {
+      await response.body?.cancel();
+      return {ok: true, status: response.status, body: null};
+    }
+
+    let responseBody = null;
+
+    try {
+      responseBody = await response.text();
+    } catch {
+      // Body not readable, keep null
+    }
+
+    return {ok: false, status: response.status, body: responseBody};
   }
 
-  uploadFile(localPath, remotePath, chunkSize = 2 * 1024 * 1024, retryChunks = 5, createDirsRecursively = false, deleteChunksOnFailure = false) {
-    return new Promise((async (resolve, reject) => {
-      const chunkPath = `${this.#uploadUrl}/${crypto.randomBytes(32).toString('hex')}`;
-      
-      try {
-        await this.#createDir(chunkPath);
-      } catch (e) {
-        return reject(new Event(localPath, null, 'Failed creating temporary upload directory', false, e?.response));
-      }
-      
-      const identifierLength = ('' + fs.statSync(localPath)['size']).length;
-      
-      const stream = fs.createReadStream(localPath, {highWaterMark: chunkSize});
-      let chunkNo = 0;
-      let chunkOffset = 0;
-      let readable = false;
-      
-      stream.on('readable', async () => {
-        // Make sure the upload happens only one time. The event is triggered twice: The first time when the stream is
-        // ready for reading and the second when the end of the stream has been reached.
-        if (readable) {
-          return;
-        }
-        
-        readable = true;
-        
-        let chunk;
-        
-        while ((chunk = stream.read())) {
-          const offsetIdentifier = ('' + chunkOffset).padStart(identifierLength, '0');
-          chunkOffset += chunk.length - 1;
-          const limitIdentifier = ('' + chunkOffset).padStart(identifierLength, '0');
-          chunkOffset++;
-          
-          let success = false;
-          let lastHttpErrorEvent;
-          
-          for (let i = 0; i <= retryChunks && !success; i++) {
-            try {
-              await axios.request({
-                method: 'put',
-                url: `${chunkPath}/${offsetIdentifier}-${limitIdentifier}`,
-                auth: this.#auth,
-                data: chunk
-              });
+  async #createDir(url) {
+    const result = await this.#request(url, 'MKCOL');
 
-              success = true;
-            } catch (e) {
-              lastHttpErrorEvent = e;
-              success = false;
-            }
-          }
-          
-          if (!success) {
-            if (deleteChunksOnFailure) {
-              await this.#deleteChunks(chunkPath);
-            }
-            
-            return reject(new Event(localPath, chunkNo, 'Failed uploading chunk, max retries reached', false, lastHttpErrorEvent?.response));
-          }
-          
-          chunkNo++;
+    if (!result.ok && result.body?.includes(RESOURCE_EXISTS_MESSAGE)) {
+      return {...result, ok: true};
+    }
+
+    return result;
+  }
+
+  async #createDirsRecursively(remotePath) {
+    // Remove root path from list of dirs to check
+    const dirs = remotePath.split('/').filter(Boolean);
+    let currentPath = '';
+
+    for (const dir of dirs) {
+      currentPath += `/${dir}`;
+
+      const result = await this.#createDir(`${this.#filesUrl}${currentPath}`);
+
+      if (!result.ok) {
+        return result;
+      }
+    }
+
+    return {ok: true};
+  }
+
+  async #deleteChunks(chunkPath) {
+    // Delete errors are ignored
+    await this.#request(chunkPath, 'DELETE');
+  }
+
+  async #uploadChunk(url, chunk, retryChunks) {
+    let result;
+
+    for (let attempt = 0; attempt <= retryChunks; attempt++) {
+      result = await this.#request(url, 'PUT', {body: chunk});
+
+      if (result.ok) {
+        break;
+      }
+    }
+
+    return result;
+  }
+
+  async uploadFile(localPath, remotePath, chunkSize = 2 * 1024 * 1024, retryChunks = 5, createDirsRecursively = true, deleteChunksOnFailure = true) {
+    let fileSize;
+
+    try {
+      ({size: fileSize} = await stat(localPath));
+    } catch {
+      throw new Event(localPath, null, 'Failed reading the local file');
+    }
+
+    const chunkPath = `${this.#uploadUrl}/${randomBytes(32).toString('hex')}`;
+    const fail = async (chunkNo, message, result = {}) => {
+      if (deleteChunksOnFailure) {
+        await this.#deleteChunks(chunkPath);
+      }
+
+      return new Event(localPath, chunkNo, message, false, result.status, result.body);
+    };
+
+    const createResult = await this.#createDir(chunkPath);
+
+    if (!createResult.ok) {
+      throw new Event(localPath, null, 'Failed creating temporary upload directory', false, createResult.status, createResult.body);
+    }
+
+    const identifierLength = String(fileSize).length;
+    const stream = createReadStream(localPath, {highWaterMark: chunkSize});
+    let chunkNo = 0;
+    let chunkOffset = 0;
+    let failedChunkResult = null;
+
+    try {
+      for await (const chunk of stream) {
+        const offsetIdentifier = String(chunkOffset).padStart(identifierLength, '0');
+        const limitIdentifier = String(chunkOffset + chunk.length - 1).padStart(identifierLength, '0');
+        chunkOffset += chunk.length;
+
+        const result = await this.#uploadChunk(`${chunkPath}/${offsetIdentifier}-${limitIdentifier}`, chunk, retryChunks);
+
+        if (!result.ok) {
+          failedChunkResult = result;
+          break;
         }
-        
-        if (createDirsRecursively) {
-          const remoteDir = path.dirname(remotePath);
-          
-          try {
-            await this.#createDirsRecursively(remoteDir);
-          } catch (e) {
-            if (deleteChunksOnFailure) {
-              await this.#deleteChunks(chunkPath);
-            }
-            
-            return reject(new Event(localPath, null, `Failed creating remote directory ${remoteDir}`, false, e?.response));
-          }
-        }
-        
-        try {
-          await axios.request({
-            method: 'move',
-            url: `${chunkPath}/.file`,
-            auth: this.#auth,
-            headers: {
-              Destination: `${this.#filesUrl}/${remotePath.replace(/^\/+/, '')}`
-            }
-          });
-          
-          resolve(new Event(localPath, chunkNo, null, true));
-        } catch (e) {
-          if (deleteChunksOnFailure) {
-            await this.#deleteChunks(chunkPath);
-          }
-          
-          return reject(new Event(localPath, chunkNo, 'Failed to glue the chunks together', false, e?.response));
-        }
-      }).on('error', () => {
-        reject(new Event(localPath, chunkNo, 'Failed reading the local file'));
-      });
-    }));
+
+        chunkNo++;
+      }
+    } catch {
+      throw new Event(localPath, chunkNo, 'Failed reading the local file');
+    }
+
+    if (failedChunkResult) {
+      throw await fail(chunkNo, 'Failed uploading chunk, max retries reached', failedChunkResult);
+    }
+
+    if (createDirsRecursively) {
+      const remoteDir = path.dirname(remotePath);
+      const result = await this.#createDirsRecursively(remoteDir);
+
+      if (!result.ok) {
+        throw await fail(null, `Failed creating remote directory ${remoteDir}`, result);
+      }
+    }
+
+    const moveResult = await this.#request(`${chunkPath}/.file`, 'MOVE', {
+      headers: {
+        Destination: `${this.#filesUrl}/${remotePath.replace(/^\/+/, '')}`,
+      },
+    });
+
+    if (!moveResult.ok) {
+      throw await fail(chunkNo, 'Failed to glue the chunks together', moveResult);
+    }
+
+    return new Event(localPath, chunkNo, null, true);
   }
 }
-
-module.exports = Upload;

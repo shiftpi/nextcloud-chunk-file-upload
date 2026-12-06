@@ -1,4 +1,4 @@
-const Event = require('../src/event');
+import Event from '../src/event.js';
 
 describe('event', () => {
   test('toString with message', () => {
@@ -21,10 +21,7 @@ describe('event', () => {
   
   test('construct with HTTP response', () => {
     const httpResponse = '<?xml version="1.0" encoding="utf-8"?>\n<message>Hello world</message>\n';
-    const event = new Event('filename', 42, undefined, true, {
-      status: 500,
-      data: httpResponse
-    });
+    const event = new Event('filename', 42, undefined, true, 500, httpResponse);
 
     expect(event.httpErrorCode).toBe(500);
     expect(event.httpErrorMessage).toBe(httpResponse);
