@@ -1,4 +1,4 @@
-module.exports = {
+export default {
   clearMocks: true,
   collectCoverage: true,
   collectCoverageFrom: [
@@ -9,4 +9,5 @@ module.exports = {
     "html",
   ],
   testEnvironment: "node",
+  transform: {},
 };

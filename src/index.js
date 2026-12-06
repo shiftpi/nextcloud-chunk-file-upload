@@ -1,3 +1,1 @@
-const Upload = require('./upload');
-
-module.exports = Upload;
+export {default} from './upload.js';

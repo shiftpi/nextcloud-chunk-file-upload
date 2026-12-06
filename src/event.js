@@ -1,16 +1,14 @@
-class Event {
-  constructor(filename, chunkNo, message = null, complete = false, axiosResponse = null) {
+export default class Event {
+  constructor(filename, chunkNo, message = null, complete = false, httpErrorCode, httpErrorMessage) {
     this.filename = filename;
     this.chunkNo = chunkNo;
     this.message = message;
     this.complete = complete;
-    this.httpErrorCode = axiosResponse?.status ?? null;
-    this.httpErrorMessage = axiosResponse?.data ?? null;
+    this.httpErrorCode = httpErrorCode ?? null;
+    this.httpErrorMessage = httpErrorMessage ?? null;
   }
 
   toString() {
     return `${this.filename} (chunk ${this.chunkNo}, complete = ${this.complete}): ${this.message || '<No message>'}`;
   }
 }
-
-module.exports = Event;

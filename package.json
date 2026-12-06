@@ -1,8 +1,8 @@
 {
   "name": "nextcloud-chunk-file-upload",
-  "version": "1.4.0",
+  "version": "2.0.0",
   "description": "Nextcloud chunk file upload client",
-  "main": "dist/index.js",
+  "main": "src/index.js",
   "author": "Andreas Rutz <andreas.rutz@posteo.de>",
   "license": "MIT",
   "keywords": [
@@ -13,8 +13,8 @@
     "chunk"
   ],
   "scripts": {
-    "build": "babel --out-dir dist/ src/ && tsc",
-    "test": "jest"
+    "test": "node --experimental-vm-modules node_modules/jest/bin/jest.js",
+    "test:upload": "node script/testupload.mjs"
   },
   "repository": {
     "type": "git",
@@ -24,17 +24,16 @@
     "url": "https://github.com/shiftpi/nextcloud-chunk-file-upload/issues"
   },
   "homepage": "https://github.com/shiftpi/nextcloud-chunk-file-upload",
-  "dependencies": {
-    "axios": "^1.14.0"
-  },
   "devDependencies": {
-    "@babel/cli": "^7.28.6",
-    "@babel/core": "^7.29.0",
-    "@babel/plugin-transform-class-properties": "^7.28.6",
-    "@babel/preset-env": "^7.29.2",
-    "@types/node": "^20.19.19",
-    "jest": "^30.3.0",
-    "typescript": "^5.9.3"
+    "jest": "30.5.2"
   },
-  "packageManager": "yarn@3.6.4"
+  "packageManager": "npm@12.2.3",
+  "files": [
+    "src"
+  ],
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "types": "src/index.d.ts"
 }
