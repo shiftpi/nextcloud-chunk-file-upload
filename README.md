@@ -9,16 +9,8 @@ Use this library if you want to build some sort of upload client in node.js and 
 
 ## Installation
 
-This package is published on NPM so you can simply type:
-
 ```
 npm install --save nextcloud-chunk-file-upload
-```
-
-or
-
-```
-yarn add nextcloud-chunk-file-upload
 ```
 
 ## Usage
@@ -48,11 +40,8 @@ The return value of this method is Promise, indicating the success or failure of
 | remotePath                | yes      | string  |         | Path the file should be placed on the server                 |
 | chunkSize                 | no       | number  | 2MB     | The max size of chunks in bytes                              |
 | retryChunks               | no       | number  | 5       | Number of retry attempts for uploading a chunk               |
-| createDirsRecursively     | no       | boolean | false   | Create sub directories of upload path recursively            | 
-| deleteChunksOnFailure[^1] | no       | boolean | false   | Delete uploaded chunk files when the upload operation failed |
-
-[^1]: It's recommended to set this parameter to ``true``. Setting it to ``false`` leads to wasting memory when uploads fail.
-The default value is ``false`` to keep compatibility to older versions. 
+| createDirsRecursively     | no       | boolean | true   | Create sub directories of upload path recursively            | 
+| deleteChunksOnFailure | no       | boolean | true   | Delete uploaded chunk files when the upload operation failed |
 
 ### Event
 
@@ -81,20 +70,76 @@ Returns a string containg the event data
 A simple upload code could look like this:
 
 ```javascript
-const Upload = require('nextcloud-chunk-file-upload');
-
+import Upload from 'nextcloud-chunk-file-upload';
 const upload = new Upload('https://example.com/remote.php/dav', 'myuser', 'myspace', 'secret');
 
-upload.uploadFile('/path/to/localfile.jpg', '/path/to/remotefile.jpg', undefined, undefined, true, true)
-  .then(event => {
+try {
+    const result = await upload.uploadFile('/path/to/localfile.jpg', '/path/to/remotefile.jpg');
     console.log('Success!');
-    console.log(event.toString());
-  })
-  .catch(event => {
-    console.error('Sth. went wrong')
-    console.error(event.toString());
-  });
+    console.log(result.toString());
+} catch (e) {
+    console.error('Sth. went wrong');
+    console.error(e.toString());
+}
 ```
+
+In CommonJS modules use `require()` and access the `default` export (requires Node 22.12 or higher). Top-level `await`
+is not available in CommonJS, so wrap the call in an async function or use `then()`/`catch()`:
+
+```javascript
+const Upload = require('nextcloud-chunk-file-upload').default;
+const upload = new Upload('https://example.com/remote.php/dav', 'myuser', 'myspace', 'secret');
+
+upload.uploadFile('/path/to/localfile.jpg', '/path/to/remotefile.jpg')
+    .then(result => {
+        console.log('Success!');
+        console.log(result.toString());
+    })
+    .catch(e => {
+        console.error('Sth. went wrong');
+        console.error(e.toString());
+    });
+```
+
+## Upgrade from v1
+
+### Support for old Node versions dropped
+
+nextcloud-chunk-file-upload requires Node 22 or higher.
+
+### The package is now an ES module
+
+Switch to imports:
+```javascript
+// Old
+const Upload = require('nextcloud-chunk-file-upload');
+```
+becomes
+```javascript
+// New
+import Upload from 'nextcloud-chunk-file-upload';
+```
+
+If you can't switch to ES modules, you can still use `require()` and access the `default` export (requires Node 22.12
+or higher):
+```javascript
+// New (CommonJS)
+const Upload = require('nextcloud-chunk-file-upload').default;
+```
+
+### Default values changed
+
+The default values of `createDirsRecursively` and `deleteChunksOnFailure` changed from `false` to `true`.
+
+In case you need the old behaviour, you can still pass them manually:
+```javascript
+await upload.uploadFile(localPath, remotePath, undefined, undefined, false, false);
+```
+
+### Event object changes
+- `httpErrorMessage` always contains the response body as a string
+- If the local file doesn't exist or can't be read, the promise is rejected with an event containing the message `Failed reading the local file`
+
 
 ## License
 
